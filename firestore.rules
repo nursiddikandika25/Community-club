@@ -1,0 +1,668 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 4.1: Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Global Hardened Helpers
+    // =========================================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isEmailVerified() && (
+        request.auth.token.email == 'nursiddikandika@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 256 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidDiscipline(d) {
+      return d in [
+        'Pilates & Core',
+        'Muay Thai & Boxing',
+        'Tennis & Padel',
+        'Renang & Akuatik',
+        'Strength & Conditioning'
+      ];
+    }
+
+    function isValidPaymentMethod(m) {
+      return m in ['QRIS', 'VA BCA', 'VA Mandiri', 'GoPay', 'OVO', 'Kredit Member'];
+    }
+
+    function isValidMonthKey(mk) {
+      return mk is string && mk.size() == 7 && mk.matches('^[0-9]{4}-[0-9]{2}$');
+    }
+
+    function isInstructorUser() {
+      return isEmailVerified() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'instructor';
+    }
+
+    // =========================================================================
+    // Validation Blueprints (Pillar 2: Anti-Update-Gap)
+    // =========================================================================
+    function isValidUser(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'role', 'membershipTier',
+          'membershipStatus', 'remainingCredits', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'displayName', 'role', 'membershipTier',
+          'membershipStatus', 'remainingCredits', 'membershipExpiresAt',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.uid == userId &&
+        isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        data.role in ['member', 'instructor', 'admin'] &&
+        data.membershipTier in ['Reguler', 'Pro Atlet', 'Elite Club'] &&
+        data.membershipStatus in ['active', 'inactive'] &&
+        data.remainingCredits is number && data.remainingCredits >= 0 && data.remainingCredits <= 500 &&
+        (!('membershipExpiresAt' in data) || (data.membershipExpiresAt is string && data.membershipExpiresAt.size() <= 40)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateContact(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'phone', 'emergencyContact', 'updatedAt']) &&
+        data.uid == userId &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 32)) &&
+        (!('emergencyContact' in data) || (data.emergencyContact is string && data.emergencyContact.size() <= 120)) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidInstructor(data, instructorId) {
+      return data.keys().hasAll([
+          'id', 'name', 'discipline', 'headline', 'certification',
+          'experienceYears', 'bio', 'ratingAvg', 'ratingCount',
+          'isActive', 'imageKey', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'uid', 'name', 'discipline', 'headline', 'certification',
+          'experienceYears', 'bio', 'ratingAvg', 'ratingCount',
+          'isActive', 'imageKey', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == instructorId &&
+        isValidId(data.id) &&
+        (!('uid' in data) || (data.uid is string && data.uid.size() <= 128)) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+        isValidDiscipline(data.discipline) &&
+        data.headline is string && data.headline.size() >= 2 && data.headline.size() <= 140 &&
+        data.certification is string && data.certification.size() <= 140 &&
+        data.experienceYears is number && data.experienceYears >= 0 && data.experienceYears <= 60 &&
+        data.bio is string && data.bio.size() <= 800 &&
+        data.ratingAvg is number && data.ratingAvg >= 0 && data.ratingAvg <= 5 &&
+        data.ratingCount is number && data.ratingCount >= 0 && data.ratingCount <= 100000 &&
+        data.isActive is bool &&
+        data.imageKey is string && data.imageKey.size() <= 64 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidInstructorRequest(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'fullName', 'discipline', 'certification',
+          'experienceYears', 'bio', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'fullName', 'discipline', 'certification',
+          'experienceYears', 'bio', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.uid == userId &&
+        isValidId(data.uid) &&
+        data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100 &&
+        isValidDiscipline(data.discipline) &&
+        data.certification is string && data.certification.size() >= 2 && data.certification.size() <= 140 &&
+        data.experienceYears is number && data.experienceYears >= 0 && data.experienceYears <= 60 &&
+        data.bio is string && data.bio.size() >= 10 && data.bio.size() <= 800 &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidClass(data, classId) {
+      return data.keys().hasAll([
+          'id', 'title', 'discipline', 'instructorId', 'instructorName',
+          'level', 'startTime', 'durationMinutes', 'locationRoom',
+          'capacity', 'enrolledCount', 'priceIdr', 'creditCost',
+          'status', 'description', 'imageKey', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'title', 'discipline', 'instructorId', 'instructorUid', 'instructorName',
+          'level', 'startTime', 'durationMinutes', 'locationRoom',
+          'capacity', 'enrolledCount', 'priceIdr', 'creditCost',
+          'status', 'description', 'imageKey', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == classId &&
+        isValidId(data.id) &&
+        data.title is string && data.title.size() >= 3 && data.title.size() <= 120 &&
+        isValidDiscipline(data.discipline) &&
+        isValidId(data.instructorId) &&
+        (!('instructorUid' in data) || (data.instructorUid is string && data.instructorUid.size() <= 128)) &&
+        data.instructorName is string && data.instructorName.size() >= 2 && data.instructorName.size() <= 100 &&
+        data.level in ['Semua Level', 'Pemula', 'Menengah', 'Lanjutan'] &&
+        data.startTime is string && data.startTime.size() >= 10 && data.startTime.size() <= 40 &&
+        data.durationMinutes is number && data.durationMinutes >= 15 && data.durationMinutes <= 240 &&
+        data.locationRoom is string && data.locationRoom.size() >= 2 && data.locationRoom.size() <= 100 &&
+        data.capacity is number && data.capacity >= 1 && data.capacity <= 100 &&
+        data.enrolledCount is number && data.enrolledCount >= 0 && data.enrolledCount <= data.capacity &&
+        data.priceIdr is number && data.priceIdr >= 0 && data.priceIdr <= 50000000 &&
+        data.creditCost is number && data.creditCost >= 0 && data.creditCost <= 20 &&
+        data.status in ['open', 'full', 'completed', 'cancelled'] &&
+        data.description is string && data.description.size() <= 600 &&
+        data.imageKey is string && data.imageKey.size() <= 64 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBooking(data, bookingId) {
+      return data.keys().hasAll([
+          'id', 'classId', 'classTitle', 'discipline', 'classStartTime',
+          'instructorId', 'instructorName', 'userId', 'memberName',
+          'amountIdr', 'paymentMethod', 'paymentStatus', 'invoiceCode',
+          'attendanceStatus', 'hasReviewed', 'monthKey', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'classId', 'classTitle', 'discipline', 'classStartTime',
+          'instructorId', 'instructorUid', 'instructorName', 'userId', 'memberName',
+          'amountIdr', 'paymentMethod', 'paymentStatus', 'invoiceCode',
+          'attendanceStatus', 'hasReviewed', 'monthKey', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == bookingId &&
+        isValidId(data.id) &&
+        isValidId(data.classId) &&
+        data.classTitle is string && data.classTitle.size() >= 2 && data.classTitle.size() <= 120 &&
+        data.discipline is string && data.discipline.size() >= 2 && data.discipline.size() <= 60 &&
+        data.classStartTime is string && data.classStartTime.size() >= 10 && data.classStartTime.size() <= 40 &&
+        isValidId(data.instructorId) &&
+        (!('instructorUid' in data) || (data.instructorUid is string && data.instructorUid.size() <= 128)) &&
+        data.instructorName is string && data.instructorName.size() >= 2 && data.instructorName.size() <= 100 &&
+        isValidId(data.userId) &&
+        data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 100 &&
+        data.amountIdr is number && data.amountIdr >= 0 && data.amountIdr <= 50000000 &&
+        isValidPaymentMethod(data.paymentMethod) &&
+        data.paymentStatus in ['pending', 'paid', 'refunded'] &&
+        data.invoiceCode is string && data.invoiceCode.size() >= 4 && data.invoiceCode.size() <= 40 &&
+        data.attendanceStatus in ['registered', 'attended', 'absent', 'cancelled'] &&
+        data.hasReviewed is bool &&
+        isValidMonthKey(data.monthKey) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPayment(data, paymentId) {
+      return data.keys().hasAll([
+          'id', 'invoiceCode', 'userId', 'memberName', 'type',
+          'referenceId', 'description', 'amountIdr', 'method',
+          'status', 'monthKey', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'invoiceCode', 'userId', 'memberName', 'type',
+          'referenceId', 'description', 'amountIdr', 'method',
+          'status', 'monthKey', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == paymentId &&
+        isValidId(data.id) &&
+        data.invoiceCode is string && data.invoiceCode.size() >= 4 && data.invoiceCode.size() <= 40 &&
+        isValidId(data.userId) &&
+        data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 100 &&
+        data.type in ['class_booking', 'membership_topup'] &&
+        data.referenceId is string && data.referenceId.size() <= 160 &&
+        data.description is string && data.description.size() >= 2 && data.description.size() <= 160 &&
+        data.amountIdr is number && data.amountIdr >= 0 && data.amountIdr <= 50000000 &&
+        isValidPaymentMethod(data.method) &&
+        data.status in ['pending', 'paid', 'failed', 'refunded'] &&
+        isValidMonthKey(data.monthKey) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidReview(data, reviewId) {
+      return data.keys().hasAll([
+          'id', 'bookingId', 'classId', 'classTitle', 'instructorId',
+          'instructorName', 'userId', 'memberName', 'rating', 'comment', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'bookingId', 'classId', 'classTitle', 'instructorId',
+          'instructorName', 'userId', 'memberName', 'rating', 'comment', 'createdAt'
+        ]) &&
+        data.id == reviewId &&
+        isValidId(data.id) &&
+        isValidId(data.bookingId) &&
+        isValidId(data.classId) &&
+        data.classTitle is string && data.classTitle.size() >= 2 && data.classTitle.size() <= 120 &&
+        isValidId(data.instructorId) &&
+        data.instructorName is string && data.instructorName.size() >= 2 && data.instructorName.size() <= 100 &&
+        isValidId(data.userId) &&
+        data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 100 &&
+        data.rating is number && data.rating >= 1 && data.rating <= 5 &&
+        data.comment is string && data.comment.size() >= 4 && data.comment.size() <= 600 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidNotification(data, notificationId) {
+      return data.keys().hasAll([
+          'id', 'userId', 'title', 'message', 'category',
+          'isRead', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'userId', 'title', 'message', 'category',
+          'classId', 'scheduledFor', 'isRead', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == notificationId &&
+        isValidId(data.id) &&
+        isValidId(data.userId) &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+        data.message is string && data.message.size() >= 4 && data.message.size() <= 400 &&
+        data.category in ['reminder', 'payment', 'class_update', 'system'] &&
+        (!('classId' in data) || (data.classId is string && data.classId.size() <= 128)) &&
+        (!('scheduledFor' in data) || (data.scheduledFor is string && data.scheduledFor.size() <= 40)) &&
+        data.isRead is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidProgressReport(data, reportId) {
+      return data.keys().hasAll([
+          'id', 'bookingId', 'classId', 'classTitle', 'discipline',
+          'sessionDate', 'userId', 'memberName', 'instructorId',
+          'instructorName', 'techniqueScore', 'staminaScore',
+          'consistencyScore', 'overallScore', 'intensityLevel',
+          'caloriesEstimate', 'milestoneAchieved', 'coachNotes',
+          'nextFocus', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'bookingId', 'classId', 'classTitle', 'discipline',
+          'sessionDate', 'userId', 'memberName', 'instructorId',
+          'instructorUid', 'instructorName', 'techniqueScore',
+          'staminaScore', 'consistencyScore', 'overallScore',
+          'intensityLevel', 'caloriesEstimate', 'milestoneAchieved',
+          'coachNotes', 'nextFocus', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == reportId &&
+        isValidId(data.id) &&
+        isValidId(data.bookingId) &&
+        isValidId(data.classId) &&
+        data.classTitle is string && data.classTitle.size() >= 2 && data.classTitle.size() <= 120 &&
+        isValidDiscipline(data.discipline) &&
+        data.sessionDate is string && data.sessionDate.size() >= 10 && data.sessionDate.size() <= 40 &&
+        isValidId(data.userId) &&
+        data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 100 &&
+        isValidId(data.instructorId) &&
+        (!('instructorUid' in data) || (data.instructorUid is string && data.instructorUid.size() <= 128)) &&
+        data.instructorName is string && data.instructorName.size() >= 2 && data.instructorName.size() <= 100 &&
+        data.techniqueScore is number && data.techniqueScore >= 1 && data.techniqueScore <= 100 &&
+        data.staminaScore is number && data.staminaScore >= 1 && data.staminaScore <= 100 &&
+        data.consistencyScore is number && data.consistencyScore >= 1 && data.consistencyScore <= 100 &&
+        data.overallScore is number && data.overallScore >= 1 && data.overallScore <= 100 &&
+        data.intensityLevel in ['Ringan', 'Sedang', 'Tinggi', 'Maksimal'] &&
+        data.caloriesEstimate is number && data.caloriesEstimate >= 0 && data.caloriesEstimate <= 5000 &&
+        data.milestoneAchieved is string && data.milestoneAchieved.size() >= 2 && data.milestoneAchieved.size() <= 140 &&
+        data.coachNotes is string && data.coachNotes.size() >= 4 && data.coachNotes.size() <= 600 &&
+        data.nextFocus is string && data.nextFocus.size() >= 2 && data.nextFocus.size() <= 160 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // Collection Match Rules
+    // =========================================================================
+
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (isOwner(adminId) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isEmailVerified() &&
+        isValidId(userId) &&
+        isValidUser(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            isOwner(userId) &&
+            incoming().role == 'member' &&
+            incoming().membershipTier == 'Reguler' &&
+            incoming().membershipStatus == 'active' &&
+            incoming().remainingCredits == 2
+          )
+        );
+      allow update: if isEmailVerified() &&
+        isValidId(userId) &&
+        isValidUser(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            isOwner(userId) &&
+            incoming().role == existing().role && (
+              incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']) ||
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['remainingCredits', 'updatedAt']) &&
+                incoming().remainingCredits >= 0 &&
+                incoming().remainingCredits < existing().remainingCredits
+              ) ||
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'membershipTier', 'membershipStatus', 'remainingCredits', 'membershipExpiresAt', 'updatedAt'
+                ]) &&
+                incoming().remainingCredits <= existing().remainingCredits + 20
+              )
+            )
+          )
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+
+      match /private/contact {
+        allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow list: if false;
+        allow create: if isEmailVerified() &&
+          isValidId(userId) &&
+          (isOwner(userId) || isAdmin()) &&
+          isValidPrivateContact(incoming(), userId) &&
+          incoming().updatedAt == request.time;
+        allow update: if isEmailVerified() &&
+          isValidId(userId) &&
+          (isOwner(userId) || isAdmin()) &&
+          isValidPrivateContact(incoming(), userId) &&
+          incoming().uid == existing().uid &&
+          incoming().updatedAt == request.time;
+        allow delete: if isValidId(userId) && isAdmin();
+      }
+    }
+
+    match /instructors/{instructorId} {
+      allow get: if isValidId(instructorId);
+      allow list: if true;
+      allow create: if isValidId(instructorId) &&
+        isAdmin() &&
+        isValidInstructor(incoming(), instructorId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isEmailVerified() &&
+        isValidId(instructorId) &&
+        isValidInstructor(incoming(), instructorId) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (
+            ('uid' in existing()) &&
+            existing().uid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['headline', 'bio', 'certification', 'updatedAt'])
+          ) ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['ratingAvg', 'ratingCount', 'updatedAt']) &&
+            incoming().ratingCount == existing().ratingCount + 1
+          )
+        );
+      allow delete: if isValidId(instructorId) && isAdmin();
+    }
+
+    match /instructorRequests/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && existing().uid == request.auth.uid);
+      allow create: if isEmailVerified() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidInstructorRequest(incoming(), userId) &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isEmailVerified() &&
+        isValidId(userId) &&
+        isValidInstructorRequest(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
+    }
+
+    match /classes/{classId} {
+      allow get: if isValidId(classId);
+      allow list: if true;
+      allow create: if isEmailVerified() &&
+        isValidId(classId) &&
+        isValidClass(incoming(), classId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (isInstructorUser() && incoming().instructorUid == request.auth.uid && incoming().enrolledCount == 0)
+        );
+      allow update: if isEmailVerified() &&
+        isValidId(classId) &&
+        isValidClass(incoming(), classId) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (
+            isInstructorUser() &&
+            ('instructorUid' in existing()) &&
+            existing().instructorUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'level', 'startTime', 'durationMinutes', 'locationRoom',
+              'capacity', 'priceIdr', 'creditCost', 'status', 'description', 'updatedAt'
+            ])
+          ) ||
+          (
+            existing().status == 'open' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['enrolledCount', 'status', 'updatedAt']) &&
+            incoming().enrolledCount == existing().enrolledCount + 1 &&
+            incoming().enrolledCount <= existing().capacity &&
+            existsAfter(/databases/$(database)/documents/bookings/$(classId + '_' + request.auth.uid))
+          ) ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['enrolledCount', 'status', 'updatedAt']) &&
+            incoming().enrolledCount == existing().enrolledCount - 1 &&
+            incoming().enrolledCount >= 0 &&
+            getAfter(/databases/$(database)/documents/bookings/$(classId + '_' + request.auth.uid)).data.attendanceStatus == 'cancelled'
+          )
+        );
+      allow delete: if isValidId(classId) && isAdmin();
+    }
+
+    match /bookings/{bookingId} {
+      allow get: if isValidId(bookingId) && isSignedIn() && (
+        isAdmin() ||
+        existing().userId == request.auth.uid ||
+        (('instructorUid' in existing()) && existing().instructorUid == request.auth.uid)
+      );
+      allow list: if isSignedIn() && (
+        isAdmin() ||
+        existing().userId == request.auth.uid ||
+        (('instructorUid' in existing()) && existing().instructorUid == request.auth.uid)
+      );
+      allow create: if isEmailVerified() &&
+        isValidId(bookingId) &&
+        isValidBooking(incoming(), bookingId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/classes/$(incoming().classId)) && (
+          isAdmin() || (
+            bookingId == incoming().classId + '_' + request.auth.uid &&
+            incoming().userId == request.auth.uid &&
+            incoming().attendanceStatus == 'registered' &&
+            incoming().hasReviewed == false
+          )
+        );
+      allow update: if isEmailVerified() &&
+        isValidId(bookingId) &&
+        isValidBooking(incoming(), bookingId) &&
+        incoming().id == existing().id &&
+        incoming().classId == existing().classId &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (existing().attendanceStatus != 'cancelled' && (
+            (
+              existing().userId == request.auth.uid &&
+              existing().paymentStatus == 'pending' &&
+              incoming().paymentStatus == 'paid' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['paymentStatus', 'paymentMethod', 'updatedAt'])
+            ) ||
+            (
+              existing().userId == request.auth.uid &&
+              existing().attendanceStatus == 'registered' &&
+              incoming().attendanceStatus == 'cancelled' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['attendanceStatus', 'updatedAt'])
+            ) ||
+            (
+              existing().userId == request.auth.uid &&
+              existing().hasReviewed == false &&
+              incoming().hasReviewed == true &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['hasReviewed', 'updatedAt'])
+            ) ||
+            (
+              ('instructorUid' in existing()) &&
+              existing().instructorUid == request.auth.uid &&
+              incoming().attendanceStatus in ['attended', 'absent'] &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['attendanceStatus', 'updatedAt'])
+            )
+          ))
+        );
+      allow delete: if isValidId(bookingId) && isAdmin();
+    }
+
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId) && isSignedIn() && (isAdmin() || existing().userId == request.auth.uid);
+      allow list: if isSignedIn() && (isAdmin() || existing().userId == request.auth.uid);
+      allow create: if isEmailVerified() &&
+        isValidId(paymentId) &&
+        isValidPayment(incoming(), paymentId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || incoming().userId == request.auth.uid
+        );
+      allow update: if isEmailVerified() &&
+        isValidId(paymentId) &&
+        isValidPayment(incoming(), paymentId) &&
+        incoming().id == existing().id &&
+        incoming().userId == existing().userId &&
+        incoming().amountIdr == existing().amountIdr &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            existing().userId == request.auth.uid &&
+            existing().status == 'pending' &&
+            incoming().status == 'paid' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'method', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(paymentId) && isAdmin();
+    }
+
+    match /reviews/{reviewId} {
+      allow get: if isValidId(reviewId);
+      allow list: if true;
+      allow create: if isEmailVerified() &&
+        isValidId(reviewId) &&
+        isValidReview(incoming(), reviewId) &&
+        incoming().createdAt == request.time && (
+          isAdmin() || (
+            reviewId == incoming().bookingId &&
+            incoming().userId == request.auth.uid &&
+            exists(/databases/$(database)/documents/bookings/$(incoming().bookingId)) &&
+            get(/databases/$(database)/documents/bookings/$(incoming().bookingId)).data.userId == request.auth.uid
+          )
+        );
+      allow update: if isValidId(reviewId) && isAdmin() && isValidReview(incoming(), reviewId);
+      allow delete: if isValidId(reviewId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+    }
+
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && isSignedIn() && (isAdmin() || existing().userId == request.auth.uid);
+      allow list: if isSignedIn() && (isAdmin() || existing().userId == request.auth.uid);
+      allow create: if isEmailVerified() &&
+        isValidId(notificationId) &&
+        isValidNotification(incoming(), notificationId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          incoming().userId == request.auth.uid ||
+          (isInstructorUser() && incoming().category in ['reminder', 'class_update'])
+        );
+      allow update: if isEmailVerified() &&
+        isValidId(notificationId) &&
+        isValidNotification(incoming(), notificationId) &&
+        incoming().id == existing().id &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            existing().userId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['isRead', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(notificationId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+    }
+
+    match /progressReports/{reportId} {
+      allow get: if isValidId(reportId) && isSignedIn() && (
+        isAdmin() ||
+        existing().userId == request.auth.uid ||
+        (('instructorUid' in existing()) && existing().instructorUid == request.auth.uid)
+      );
+      allow list: if isSignedIn() && (
+        isAdmin() ||
+        existing().userId == request.auth.uid ||
+        (('instructorUid' in existing()) && existing().instructorUid == request.auth.uid)
+      );
+      allow create: if isEmailVerified() &&
+        isValidId(reportId) &&
+        isValidProgressReport(incoming(), reportId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/bookings/$(incoming().bookingId)) && (
+          isAdmin() ||
+          (isInstructorUser() && incoming().instructorUid == request.auth.uid)
+        );
+      allow update: if isEmailVerified() &&
+        isValidId(reportId) &&
+        isValidProgressReport(incoming(), reportId) &&
+        incoming().id == existing().id &&
+        incoming().bookingId == existing().bookingId &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (isInstructorUser() && ('instructorUid' in existing()) && existing().instructorUid == request.auth.uid)
+        );
+      allow delete: if isValidId(reportId) && isAdmin();
+    }
+  }
+}

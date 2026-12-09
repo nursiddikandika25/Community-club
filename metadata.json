@@ -1,0 +1,6 @@
+{
+  "name": "Kinetika — Platform Pelatihan & Jadwal Kelas Olahraga",
+  "description": "Platform pendaftaran dan penjadwalan kelas olahraga online dengan pembayaran digital, manajemen member, ulasan instruktur, pengingat jadwal, serta dashboard terpisah untuk peserta, instruktur, dan laporan bulanan admin.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
